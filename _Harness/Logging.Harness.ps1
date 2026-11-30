@@ -87,9 +87,10 @@ Write-Host ""
 #  matching Write-SummaryLog's own append behavior,
 #  instead of being cleared at the start of every run: a previous run's
 #  own Error/Warn content survives a fresh Initialize-LogPaths call
-#  against the same target, and a "=== Run: ... ===" header is appended
-#  to mark where the new run's own content starts (via Start-LogRun,
-#  called separately from Initialize-LogPaths).
+#  against the same target, and a "=== Run: ... ===" header marks where
+#  the new run's own content starts (set up by Start-LogRun, called
+#  separately from Initialize-LogPaths, and written with the run's first
+#  line in that file).
 # ==============================================================================
 Write-Host "=== Scenario B: Initialize-LogPaths, split-log mode, previous run's content survives ===" -ForegroundColor Cyan
 Reset-LoggingState
@@ -116,8 +117,55 @@ $bErrorContent = Get-Content -LiteralPath $priorErrorPath -Raw
 $bWarnContent  = Get-Content -LiteralPath $priorWarnPath  -Raw
 Test-Assert ($bErrorContent -like "*prior run's error content*") "prior run's error content survived - NOT deleted"
 Test-Assert ($bWarnContent  -like "*prior run's warn content*")  "prior run's warn content survived - NOT deleted"
-Test-Assert ($bErrorContent -like "*=== Run: *") "a run-separator header was appended to the Errors file"
-Test-Assert ($bWarnContent  -like "*=== Run: *") "a run-separator header was appended to the Warnings file"
+Test-Assert ($bErrorContent -notlike "*=== Run: *") "no run header in the Errors file before this run has logged an error"
+Test-Assert ($bWarnContent  -notlike "*=== Run: *") "no run header in the Warnings file before this run has logged a warning"
+Write-Log "b's own error" -Level Error
+Write-Log "b's own second error" -Level Error
+$bErrorLines = @(Get-Content -LiteralPath $priorErrorPath)
+Test-Assert ($bErrorLines.Count -eq 4 -and $bErrorLines[1] -like "=== Run: *" -and $bErrorLines[2] -like "*b's own error*" -and $bErrorLines[3] -like "*b's own second error*") ("the run header is written once, right before the run's first error (got: " + ($bErrorLines -join " / ") + ")")
+Test-Assert ((Get-Content -LiteralPath $priorWarnPath -Raw) -eq $bWarnContent) "an error leaves the Warnings file alone"
+Write-Host ""
+
+# ==============================================================================
+#  Scenario B2: a run with no warnings or errors leaves no Errors/Warnings
+#  file behind (and doesn't touch an existing one), and a run with only
+#  warnings creates only the Warnings file.
+# ==============================================================================
+Write-Host "=== Scenario B2: no Errors/Warnings file unless there's something to put in it ===" -ForegroundColor Cyan
+Reset-LoggingState
+Initialize-LogPaths -TargetPath "C:\B2\Path" -FullLogging $false -ScriptDir $scratchDir
+Start-LogRun
+Write-Log "b2 info" -Level Info
+Complete-LogRun
+Test-Assert (-not (Test-Path -LiteralPath $script:logErrorFile)) "a clean run creates no Errors file"
+Test-Assert (-not (Test-Path -LiteralPath $script:logWarnFile))  "a clean run creates no Warnings file"
+
+Write-Log "b2 warning between runs" -Level Warn
+$b2BetweenRuns = @(Get-Content -LiteralPath $script:logWarnFile)
+Test-Assert ($b2BetweenRuns.Count -eq 1) ("a warning logged after the run finished doesn't get that run's header (got " + $b2BetweenRuns.Count + " lines)")
+
+Start-LogRun
+Write-Log "b2 warning" -Level Warn
+Complete-LogRun
+Test-Assert (-not (Test-Path -LiteralPath $script:logErrorFile)) "a run with only warnings creates no Errors file"
+$b2WarnLines = @(Get-Content -LiteralPath $script:logWarnFile)
+Test-Assert ($b2WarnLines.Count -eq 3 -and $b2WarnLines[0] -like "=== Run: *" -and $b2WarnLines[1] -like "*b2 warning" -and $b2WarnLines[2] -like "*between runs*") ("the warning run's header and line are on top (got: " + ($b2WarnLines -join " / ") + ")")
+
+$b2Old = [System.DateTime]::UtcNow.AddDays(-1)
+[System.IO.File]::SetLastWriteTimeUtc($script:logWarnFile, $b2Old)
+Start-LogRun
+Complete-LogRun
+Test-Assert ([System.IO.File]::GetLastWriteTimeUtc($script:logWarnFile) -eq $b2Old) "a clean run doesn't touch an existing Warnings file"
+
+Reset-LoggingState
+Initialize-LogPaths -TargetPath "C:\B2\Locked" -FullLogging $false -ScriptDir $scratchDir
+Initialize-LogMutex
+Start-LogRun
+$b2Lock = [System.IO.File]::Open($script:logErrorFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+try { Write-Log "b2 lost error" -Level Error } finally { $b2Lock.Close() }
+Write-Log "b2 kept error" -Level Error
+$b2ErrLines = @(Get-Content -LiteralPath $script:logErrorFile)
+Test-Assert ($b2ErrLines.Count -eq 2 -and $b2ErrLines[0] -like "=== Run: *" -and $b2ErrLines[1] -like "*b2 kept error*") ("a failed first write keeps the header for the next line that does get written (got: " + ($b2ErrLines -join " / ") + ")")
 Write-Host ""
 
 # ==============================================================================
