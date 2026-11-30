@@ -136,7 +136,7 @@ Console and log-file output for the whole tool. It picks the log file names for 
 | `Write-Log` | Logs one message at `Info`, `Warn`, `Error` or `Summary`. `-ForceConsole` shows it on the console even with Clean Console Output on. In a worker runspace it queues the message instead of writing. Runs in workers. |
 | `Initialize-LogPaths` | Hashes the target path (SHA-256 of the lower-cased path; the first 10 hex characters go in file names) and sets the log file names in the script directory. Full logging: one `Conversion Log - <timestamp> - <hash>.log` per run. Otherwise fixed-name `Summary`, `Errors` and `Warnings` files per target (Summary skipped if disabled). |
 | `Initialize-LogMutex` | Creates the named system-wide mutex `JxlLogMutex_<pathHash>` that guards the log files. Takes `-PathHash` for callers (such as workers) that don't have the main thread's hash. |
-| `Start-LogRun` / `Complete-LogRun` | Bracket one run on the main thread. Start writes a `=== Run: <timestamp> ===` header into the Errors and Warnings files and remembers their earlier content; Complete moves this run's new lines above that content so the newest run is on top. Both do nothing in full-logging mode. |
+| `Start-LogRun` / `Complete-LogRun` | Bracket one run on the main thread. Start remembers the Errors and Warnings files' earlier content and readies a `=== Run: <timestamp> ===` header, which is written with the run's first line in each file; Complete moves this run's new lines above that content so the newest run is on top. Both do nothing in full-logging mode. |
 | `Write-SummaryLog` | Prepends one `=== Run ... === / === End of run ===` block to the Summary file. |
 | `Flush-ConsoleQueue` | Main thread only. Drains the worker queue: writes each item to the run's log files, then to the console. |
 | `Initialize-CleanConsoleOutput` | Sets whether `Write-Log` skips console echo for ordinary messages. |
@@ -155,7 +155,7 @@ Console and log-file output for the whole tool. It picks the log file names for 
 - Console colours: `Error` red, `Warn` yellow, `Summary` cyan, `Info` default.
 - All file writes go through `Invoke-MutexGuardedWrite`, which waits up to 10 seconds for the mutex. An abandoned mutex (previous holder died) counts as acquired. If the wait times out, the write is skipped and a warning is printed straight to the console rather than writing unguarded, since `Write-SummaryLog` and `Complete-LogRun` read and rewrite whole files.
 - A failed log write (locked file, antivirus, cloud sync) is never fatal. `Write-LogWriteFailureWarning` prints one console warning per file per run and the run carries on.
-- Errors and Warnings files accumulate across runs, newest on top. `Start-LogRun` reads the file's existing text and appends the run header; `Complete-LogRun` later rewrites the file as this run's lines followed by the earlier text. If the file no longer starts with the earlier text, it is left as it is. Log files are UTF-8.
+- Errors and Warnings files accumulate across runs, newest on top. `Start-LogRun` reads the file's existing text; the run header goes in with the run's first line in that file, so a run with nothing to report creates no file and leaves an existing one alone. `Complete-LogRun` later rewrites the file as this run's lines followed by the earlier text. If the file no longer starts with the earlier text, it is left as it is. Log files are UTF-8.
 - Messages about log problems (`Start-LogRun`, `Complete-LogRun`, `Write-SummaryLog`, the mutex timeout, write failures) go straight to the console and never through `Write-Log`, because `Write-Log` would write to the same file that just failed.
 
 **Things to watch out for**
@@ -393,7 +393,7 @@ Finds the folders the tool works on: "leaf" chapter folders that should be zippe
 | Function | What it does |
 |---|---|
 | `Get-ZippableLeafDirs` | Eager scan under a path. Returns a `List[hashtable]` of `@{ Dir; ZipOut }` for every folder that should be zipped. Throws if the path doesn't exist. |
-| `New-ZippableLeafDirProvider` | Same scan, but incremental: returns a scriptblock that yields one candidate per call and `$null` when finished, so zipping can start before a large tree is fully scanned. Throws if the path doesn't exist. |
+| `New-ZippableLeafDirProvider` | Same scan, but incremental: returns a scriptblock that yields one candidate per call and `$null` when finished, so zipping can start before a large tree is fully scanned. Folders come out in the order the file system lists them, each subfolder walked to its end before the next one (alphabetical on NTFS). Throws if the path doesn't exist. |
 | `Test-ZippableLeafDirCandidate` | The decision for one folder: returns `@{ Dir; ZipOut }` if it should be zipped, otherwise `$null`. A folder whose only qualifying files are named `cover.*` is not a candidate (it's a series folder holding its cover), so Zip Folders never zips one. Shared by both scans above. |
 | `New-SeriesProvider` | Returns a scriptblock that yields one series folder (`DirectoryInfo`) per call, lazily, and `$null` at the end. Descends into category folders (see below). |
 | `Test-SeriesCategoryFolder` | True if a folder is a category folder (it holds series, not chapter content). |

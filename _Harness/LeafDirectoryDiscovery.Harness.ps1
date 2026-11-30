@@ -362,15 +362,15 @@ Write-Host ""
 
 # ==============================================================================
 #  Scenario N2: a directory the provider just returned as a
-#  candidate must NOT be on $dirStack - it's a true leaf (Test-
+#  candidate must NOT be walked into afterwards - it's a true leaf (Test-
 #  ZippableLeafDirCandidate returns $null the moment it finds a
-#  subdirectory), so pushing it would be pointless, and worse in mode 4: the
+#  subdirectory), so that would be pointless, and worse in mode 4: the
 #  caller (Invoke-ZipOnlyPipeline) zips that SAME candidate and deletes
-#  the folder before this provider's next call. The stack being LIFO
-#  means the provider would then pop the now-deleted path and
-#  EnumerateDirectories would throw, logging a bogus "Could not enumerate -
-#  skipping it" Warn for a perfectly normal deletion - on every chapter,
-#  every default (-DeleteFolders $true) mode-4 run. This scenario
+#  the folder, usually before the provider would get back to it.
+#  EnumerateDirectories would throw on the now-deleted path, logging a
+#  bogus "Could not enumerate - skipping it" Warn for a perfectly normal
+#  deletion - on every chapter, every default (-DeleteFolders $true) mode-4
+#  run. This scenario
 #  reproduces the exact production condition: return a candidate, delete
 #  it (simulating the worker), call again - no Warn should be logged.
 # ==============================================================================
@@ -387,10 +387,8 @@ $firstN2 = & $providerN2
 Test-Assert ($null -ne $firstN2) "sanity check: the first candidate was returned"
 # Simulate the mode-3 worker's own zip-then-delete of the returned candidate.
 Remove-Item -LiteralPath $firstN2.Dir.FullName -Recurse -Force
-# Drain the provider fully (matching Scenario N's own pattern) - the bug
-# only surfaces once the stack is later POPPED back down to the deleted
-# entry (LIFO), which doesn't happen until the tree is otherwise exhausted,
-# not on the very next call.
+# Drain the provider fully (matching Scenario N's own pattern), since the
+# provider could come back to the deleted folder on any later call.
 $resultsN2 = [System.Collections.Generic.List[string]]::new()
 $callCountN2 = 0
 while ($true) {
@@ -445,6 +443,31 @@ $ctsO.Dispose()
 Test-Assert ($outcomeO.ForceStoppedCount -eq 0) "no jobs were force-stopped in a normal run"
 Test-Assert ($touchedO.Count -eq 2) ("both leaf directories were actually dispatched and processed through real runspaces (got " + $touchedO.Count + ")")
 Test-Assert ($touchedO -contains $leaf1O -and $touchedO -contains $leaf2O) "both the specific expected directories were dispatched"
+Write-Host ""
+
+# ==============================================================================
+#  Scenario N3: the provider hands out folders in the order the file system
+#  lists them (alphabetical on NTFS) at every level - series, the volumes
+#  inside a series, and chapters - with a leaf sitting next to a series
+#  taking its own place in that order.
+# ==============================================================================
+Write-Host "=== Scenario N3: New-ZippableLeafDirProvider returns folders in order ===" -ForegroundColor Cyan
+$rootN3 = New-Dir "scenario-n3"
+foreach ($rel in @("A Series\Chapter 1", "A Series\Chapter 2", "B One-Shot", "C Series\Volume 1\Chapter 1", "C Series\Volume 2\Chapter 1", "D Series\Chapter 1")) {
+    New-FileIn -DirPath (New-Dir ("scenario-n3\" + $rel)) -Name "page1.jpg" | Out-Null
+}
+$providerN3 = New-ZippableLeafDirProvider -ScanPath $rootN3 -QualifyingExtensions $imgExts
+$orderN3 = [System.Collections.Generic.List[string]]::new()
+$callCountN3 = 0
+while ($true) {
+    $callCountN3++
+    $next = & $providerN3
+    if ($null -eq $next) { break }
+    $orderN3.Add($next.Dir.FullName.Substring($rootN3.Length + 1))
+    if ($callCountN3 -gt 100) { throw "Scenario N3: provider did not terminate after 100 calls - possible infinite loop." }
+}
+$expectedN3 = "A Series\Chapter 1|A Series\Chapter 2|B One-Shot|C Series\Volume 1\Chapter 1|C Series\Volume 2\Chapter 1|D Series\Chapter 1"
+Test-Assert (($orderN3 -join "|") -eq $expectedN3) ("series, volumes and chapters come out in order (got: " + ($orderN3 -join "|") + ")")
 Write-Host ""
 
 # ==============================================================================
