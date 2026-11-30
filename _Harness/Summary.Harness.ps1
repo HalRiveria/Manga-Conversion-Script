@@ -104,7 +104,6 @@ Write-Host "=== Scenario C: Format-SummaryCount ===" -ForegroundColor Cyan
 Test-Assert ((Format-SummaryCount -Count 1 -Singular "folder") -eq "1 folder") "one gets the singular"
 Test-Assert ((Format-SummaryCount -Count 0 -Singular "folder") -eq "0 folders") "zero gets the plural"
 Test-Assert ((Format-SummaryCount -Count 24 -Singular "folder") -eq "24 folders") "more than one gets the plural"
-Test-Assert ((Format-SummaryCount -Count 2 -Singular "series" -Plural "series") -eq "2 series") "an explicit plural is used as given"
 Write-Host ""
 
 function Get-FullPipelineFlags {
@@ -203,11 +202,13 @@ Test-Assert ($linesE[2] -eq "Attention : 2 chapters not zipped - see the Errors/
 Write-Host ""
 
 # ==============================================================================
-#  Scenario F: a run that did nothing says so
+#  Scenario F: a run that did nothing says so - without claiming there was
+#  nothing to do, since a scan that failed outright also leaves every counter
+#  at zero
 # ==============================================================================
-Write-Host "=== Scenario F: nothing to do ===" -ForegroundColor Cyan
+Write-Host "=== Scenario F: nothing done ===" -ForegroundColor Cyan
 $linesF = Get-SummaryLines -Stats (New-StatsTracker) -ElapsedString "00h 00m 02s" -ModeFlags (Get-FullPipelineFlags)
-Test-Assert (($linesF -join "`n") -eq "=== SUMMARY: Full Pipeline (00h 00m 02s) ===`nNothing to do.") ("just the header and 'Nothing to do.' (got: " + ($linesF -join " / ") + ")")
+Test-Assert (($linesF -join "`n") -eq "=== SUMMARY: Full Pipeline (00h 00m 02s) ===`nNothing was converted or zipped.") ("just the header and one line (got: " + ($linesF -join " / ") + ")")
 $linesFn = Get-SummaryLines -Stats (New-StatsTracker) -ElapsedString "00h 00m 02s" -ModeFlags (Get-AllModeFlagsFalse)
 Test-Assert ($linesFn[0] -eq "=== SUMMARY (00h 00m 02s) ===") "flags with no mode name still get a header"
 Write-Host ""
@@ -220,11 +221,17 @@ Write-Host "=== Scenario F2: aborted runs ===" -ForegroundColor Cyan
 $statsF2 = New-StatsTracker
 $statsF2.Aborted = $true
 $linesF2 = Get-SummaryLines -Stats $statsF2 -ElapsedString "00h 00m 05s" -ModeFlags (Get-FullPipelineFlags)
-Test-Assert (($linesF2 -join "`n") -eq "=== SUMMARY: Full Pipeline - ABORTED (00h 00m 05s) ===`nAborted   : stopped before finishing") ("an abort with nothing done isn't reported as 'Nothing to do.' (got: " + ($linesF2 -join " / ") + ")")
+Test-Assert (($linesF2 -join "`n") -eq "=== SUMMARY: Full Pipeline - ABORTED (00h 00m 05s) ===`nAborted   : stopped before finishing") ("an abort with nothing done gets only the Aborted row (got: " + ($linesF2 -join " / ") + ")")
 $statsF2.ForceKilledCount = 3
 $statsF2.LooseImgConverted.Success = 8
 $linesF2b = Get-SummaryLines -Stats $statsF2 -ElapsedString "00h 00m 05s" -ModeFlags (Get-FullPipelineFlags)
 Test-Assert ($linesF2b[1] -eq "Images    : 8 converted") "what got done before the abort still shows"
+$statsF2c = New-StatsTracker
+$statsF2c.Aborted = $true
+$statsF2c.LooseFolderZipped.Skipped = 2
+Test-Assert ((Get-SummaryLines -Stats $statsF2c -ElapsedString "x" -ModeFlags (Get-FullPipelineFlags))[-1] -eq "Attention : 2 chapters not zipped") "chapters skipped by the abort don't point to the logs, which don't mention them"
+$statsF2c.LooseImgConverted.Fail = 1
+Test-Assert ((Get-SummaryLines -Stats $statsF2c -ElapsedString "x" -ModeFlags (Get-FullPipelineFlags))[-1] -like "* - see the Errors/Warnings logs") "a real failure on an aborted run still points to the logs"
 Test-Assert ($linesF2b[2] -eq "Aborted   : stopped before finishing, 3 jobs force-stopped after the drain timeout") ("the force-stopped count shows (got: " + $linesF2b[2] + ")")
 Write-Host ""
 
@@ -234,7 +241,7 @@ Write-Host ""
 #  full logging is off
 # ==============================================================================
 Write-Host "=== Scenario G: Write-SummaryReport ===" -ForegroundColor Cyan
-$reportLinesG = @("=== SUMMARY: Zip Folders (00h 00m 01s) ===", "Nothing to do.")
+$reportLinesG = @("=== SUMMARY: Zip Folders (00h 00m 01s) ===", "Nothing was converted or zipped.")
 
 Write-SummaryReport -Lines $reportLinesG -FullLogging $true
 Test-Assert (($script:hostLines -join "`n") -eq ($reportLinesG -join "`n")) "the console gets each line exactly as given, with no timestamp or level"
@@ -264,11 +271,11 @@ try {
     $consoleH = @(& { Write-SummaryReport -Lines $reportLinesG -FullLogging $true } 6>&1 | ForEach-Object { "$_" })
     Test-Assert (($consoleH -join "|") -eq ("|" + ($reportLinesG -join "|"))) ("a blank line, then the bare lines, with Clean Console Output on (got: " + ($consoleH -join "|") + ")")
     $fileH = @(Get-Content -LiteralPath $script:logFile)
-    Test-Assert ($fileH.Count -eq 2 -and $fileH[1] -match '^\d{4}-\d\d-\d\d \d{6} \[Summary\] Nothing to do\.$') ("the full log has the timestamp and level (got: " + ($fileH -join " / ") + ")")
+    Test-Assert ($fileH.Count -eq 2 -and $fileH[1] -match '^\d{4}-\d\d-\d\d \d{6} \[Summary\] Nothing was converted or zipped.$') ("the full log has the timestamp and level (got: " + ($fileH -join " / ") + ")")
 
     Initialize-LogPaths -TargetPath "C:\SummaryH\Path" -FullLogging $false -ScriptDir $scratchH
     $null = & { Write-SummaryReport -Lines $reportLinesG -FullLogging $false } 6>&1
-    Test-Assert (((Get-Content -LiteralPath $script:logSummaryFile) -join "`n") -match "(?m)^Nothing to do\.$") "the Summary file gets the bare lines"
+    Test-Assert (((Get-Content -LiteralPath $script:logSummaryFile) -join "`n") -match "(?m)^Nothing was converted or zipped.$") "the Summary file gets the bare lines"
 } finally {
     Remove-Item -LiteralPath $scratchH -Recurse -Force -ErrorAction SilentlyContinue
 }

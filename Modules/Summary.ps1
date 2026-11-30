@@ -29,12 +29,11 @@ function Format-SummaryCount {
     param(
         [int]$Count,
         [Parameter(Mandatory)]
-        [string]$Singular,
-        [string]$Plural
+        [string]$Singular
     )
 
     $noun = $Singular
-    if ($Count -ne 1) { if ($Plural) { $noun = $Plural } else { $noun = $Singular + "s" } }
+    if ($Count -ne 1) { $noun += "s" }
     return ($Count.ToString() + " " + $noun)
 }
 
@@ -43,7 +42,6 @@ function Format-SummaryRow {
         [Parameter(Mandatory)]
         [string]$Label,
         [Parameter(Mandatory)]
-        [AllowEmptyCollection()]
         [string[]]$Parts
     )
 
@@ -145,11 +143,13 @@ function Get-SummaryLines {
         if ($Stats.ForceKilledCount -gt 0) { $abortText += ", " + (Format-SummaryCount -Count $Stats.ForceKilledCount -Singular "job") + " force-stopped after the drain timeout" }
         $lines.Add((Format-SummaryRow -Label "Aborted" -Parts @($abortText)))
     } elseif ($rows.Count -eq 0) {
-        $lines.Add("Nothing to do.")
+        $lines.Add("Nothing was converted or zipped.")
     }
     if ($attention.Count -gt 0) {
         $logText = " - see the Errors/Warnings logs"
         if ($FullLogging) { $logText = " - see the log" }
+        # A chapter skipped only because the run was aborted isn't in the logs.
+        if ($Stats.Aborted -and $attention.Count -eq 1 -and $null -ne $zip -and $zip.Skipped -gt 0 -and [int]$zip.Fail -eq 0) { $logText = "" }
         $lines.Add((Format-SummaryRow -Label "Attention" -Parts $attention.ToArray()) + $logText)
     }
 
