@@ -448,6 +448,31 @@ Test-Assert ($touchedO -contains $leaf1O -and $touchedO -contains $leaf2O) "both
 Write-Host ""
 
 # ==============================================================================
+#  Scenario N3: the provider hands out folders in the order the file system
+#  lists them (alphabetical on NTFS) at every level - series, the volumes
+#  inside a series, and chapters - with a leaf sitting next to a series
+#  taking its own place in that order.
+# ==============================================================================
+Write-Host "=== Scenario N3: New-ZippableLeafDirProvider returns folders in order ===" -ForegroundColor Cyan
+$rootN3 = New-Dir "scenario-n3"
+foreach ($rel in @("A Series\Chapter 1", "A Series\Chapter 2", "B One-Shot", "C Series\Volume 1\Chapter 1", "C Series\Volume 2\Chapter 1", "D Series\Chapter 1")) {
+    New-FileIn -DirPath (New-Dir ("scenario-n3\" + $rel)) -Name "page1.jpg" | Out-Null
+}
+$providerN3 = New-ZippableLeafDirProvider -ScanPath $rootN3 -QualifyingExtensions $imgExts
+$orderN3 = [System.Collections.Generic.List[string]]::new()
+$callCountN3 = 0
+while ($true) {
+    $callCountN3++
+    $next = & $providerN3
+    if ($null -eq $next) { break }
+    $orderN3.Add($next.Dir.FullName.Substring($rootN3.Length + 1))
+    if ($callCountN3 -gt 100) { throw "Scenario N3: provider did not terminate after 100 calls - possible infinite loop." }
+}
+$expectedN3 = "A Series\Chapter 1|A Series\Chapter 2|B One-Shot|C Series\Volume 1\Chapter 1|C Series\Volume 2\Chapter 1|D Series\Chapter 1"
+Test-Assert (($orderN3 -join "|") -eq $expectedN3) ("series, volumes and chapters come out in order (got: " + ($orderN3 -join "|") + ")")
+Write-Host ""
+
+# ==============================================================================
 #  Scenario P: lightweight empirical signal (not a strict proof) that the
 #  incremental provider's first call returns without needing to finish
 #  scanning the whole tree first, unlike Get-ZippableLeafDirs. Relies on
