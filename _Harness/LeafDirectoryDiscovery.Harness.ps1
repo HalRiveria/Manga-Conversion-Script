@@ -362,15 +362,15 @@ Write-Host ""
 
 # ==============================================================================
 #  Scenario N2: a directory the provider just returned as a
-#  candidate must NOT be on $dirStack - it's a true leaf (Test-
+#  candidate must NOT be walked into afterwards - it's a true leaf (Test-
 #  ZippableLeafDirCandidate returns $null the moment it finds a
-#  subdirectory), so pushing it would be pointless, and worse in mode 4: the
+#  subdirectory), so that would be pointless, and worse in mode 4: the
 #  caller (Invoke-ZipOnlyPipeline) zips that SAME candidate and deletes
-#  the folder before this provider's next call. The stack being LIFO
-#  means the provider would then pop the now-deleted path and
-#  EnumerateDirectories would throw, logging a bogus "Could not enumerate -
-#  skipping it" Warn for a perfectly normal deletion - on every chapter,
-#  every default (-DeleteFolders $true) mode-4 run. This scenario
+#  the folder, usually before the provider would get back to it.
+#  EnumerateDirectories would throw on the now-deleted path, logging a
+#  bogus "Could not enumerate - skipping it" Warn for a perfectly normal
+#  deletion - on every chapter, every default (-DeleteFolders $true) mode-4
+#  run. This scenario
 #  reproduces the exact production condition: return a candidate, delete
 #  it (simulating the worker), call again - no Warn should be logged.
 # ==============================================================================
@@ -387,10 +387,8 @@ $firstN2 = & $providerN2
 Test-Assert ($null -ne $firstN2) "sanity check: the first candidate was returned"
 # Simulate the mode-3 worker's own zip-then-delete of the returned candidate.
 Remove-Item -LiteralPath $firstN2.Dir.FullName -Recurse -Force
-# Drain the provider fully (matching Scenario N's own pattern) - the bug
-# only surfaces once the stack is later POPPED back down to the deleted
-# entry (LIFO), which doesn't happen until the tree is otherwise exhausted,
-# not on the very next call.
+# Drain the provider fully (matching Scenario N's own pattern), since the
+# provider could come back to the deleted folder on any later call.
 $resultsN2 = [System.Collections.Generic.List[string]]::new()
 $callCountN2 = 0
 while ($true) {
