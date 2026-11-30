@@ -686,24 +686,28 @@ Builds the end-of-run summary. It covers three things: the counter hashtable tha
 |---|---|
 | `New-StatsTracker` | Returns a new hashtable with every counter at zero. Each call returns an independent copy. |
 | `Format-ElapsedTime -Elapsed <timespan>` | Returns the time as `HHh MMm SSs`, zero-padded. |
-| `Get-SummaryLines -Stats <hashtable> -ElapsedString <string> -ModeFlags <hashtable>` | Returns the report as an array of strings. Only the sections for modes that ran are included. |
-| `Write-SummaryReport -Lines <string[]> -FullLogging <bool>` | Prints each line at Summary level. When full logging is off, it also writes the same lines to the summary log file. |
+| `Get-SummaryLines -Stats <hashtable> -ElapsedString <string> -ModeFlags <hashtable> [-FullLogging <bool>]` | Returns the report as an array of strings: a header, one row per kind of work that actually happened, and an Attention row if something needs a look. |
+| `Write-SummaryReport -Lines <string[]> -FullLogging <bool>` | Prints the lines and writes them to the log. When full logging is off, it writes them to the summary log file instead. |
+| Helpers | `Format-SummaryCount` ("1 folder" / "2 folders"), `Format-SummaryRow` (lines up the labels). |
 
 **How it works**
 
 - Counter keys: `LooseImgConverted`, `LooseImgDeleted`, `LooseStaleCleaned`, `CoversNormalized`, `LooseAnimatedConverted`, `LooseAnimatedDeleted`, `LooseFolderZipped`, `LooseFolderDeleted`, `ZipOnlyZipped` and `ZipOnlyFolderDeleted` each hold `Success` and `Fail` counts. The converted and zipped keys also hold `Skipped`. `InspectFailed` holds only `Count`. There are also top-level `Aborted` (boolean) and `ForceKilledCount` (integer) values.
-- `Get-SummaryLines` adds sections based on the mode flags: `RunImageConversion` adds four rows (the fourth is "Covers Normalised", shown even at zero like the others), `RunAnimatedConversion` adds two, and `RunZip` and `RunZipOnly` add two each. The "Inspect Failed" row appears when either conversion flag is set. It is kept apart from the Fail counts because it means the file could not be checked for animation, not that a conversion failed. A missing flag counts as off.
-- Every report then has a `Time taken` line. If `Stats.Aborted` is true, it adds a "Run was ABORTED" line with the `ForceKilledCount` value and ends with `=== Processing ABORTED ===`. Otherwise it ends with `=== Processing complete ===`.
+- The header names the mode (from the flags' `Mode`) and the elapsed time, plus `ABORTED` when `Stats.Aborted` is true.
+- Rows depend on the mode flags: `RunImageConversion` gives Images and Covers, `RunAnimatedConversion` gives Animated, `RunZip` or `RunZipOnly` gives Chapters, and either conversion flag gives "Left alone" (the `InspectFailed` count: a name clash, or a file that couldn't be checked for animation, so it was never tried). A missing flag counts as off.
+- Counts at zero are left out, and a row with nothing in it isn't shown. Conversions and the deletes that follow them share a row. If no row is left, the report says "Nothing to do."
+- An aborted run gets an Aborted row, with the `ForceKilledCount` value when there is one.
+- The Attention row repeats what failed, wasn't deleted, wasn't zipped or was left alone, and points to the Errors/Warnings logs (or the one log, with `-FullLogging`). Files skipped on purpose aren't included.
 - `Get-SummaryLines` returns with `return ,` so the array reaches the caller intact.
 - `Format-ElapsedTime` uses the total hours, so a run longer than a day shows as `25h 05m 09s` rather than wrapping.
-- `Write-SummaryReport` writes a blank line first. Each report line goes through `Write-Log -Level Summary -ForceConsole`, so the summary still appears when Clean Console Output is on. When `FullLogging` is false, the same lines are also written as one block by `Write-SummaryLog`. When it is true, that file write is skipped and the lines reach the log only through `Write-Log`.
+- `Write-SummaryReport` writes a blank line first. Each report line goes to the console bare (no timestamp or level), even with Clean Console Output on, and to the full log, when that's on, with both. When `FullLogging` is false, the same lines are also written as one block by `Write-SummaryLog`.
 
 **Things to watch out for**
 
-- `-ForceConsole` is required. Without it, `Write-Log` drops console output whenever Clean Console Output is on, and the summary would not show on screen at all.
-- The module calls `Write-Log` and `Write-SummaryLog` from `Logging.ps1`. Dot-source that file before calling anything here.
+- `Write-SummaryReport` doesn't use `Write-Log`, which would add a prefix and drop the lines from the console under Clean Console Output.
+- The module calls `Format-LogLine`, `Write-LogLineToRunFiles`, `Write-LogLineToHost` and `Write-SummaryLog` from `Logging.ps1`. Dot-source that file before calling anything here.
 - `Get-SummaryLines` reads counters by these exact key names. A pipeline that writes a counter under a different name will have its results silently left out of the report.
-- A missing counter field prints as a blank value rather than raising an error.
+- A missing counter field counts as zero, so it's left out rather than raising an error.
 - `Get-SummaryLines` expects `ElapsedString` already formatted. It does not call `Format-ElapsedTime` itself.
 
 ---
