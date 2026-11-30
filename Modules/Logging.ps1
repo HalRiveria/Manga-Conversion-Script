@@ -14,6 +14,7 @@ $script:SummaryFileEnabled = $true
 $script:CleanConsoleOutputEnabled = $false
 $script:logErrorPriorContent = ""
 $script:logWarnPriorContent  = ""
+$script:logRunHeaderPending  = $null    # log file path -> this run's header, until the run's first line in that file
 $script:logWriteFailureWarned = $null   # log files already warned about this run - see Write-LogWriteFailureWarning
 
 function Initialize-LogPaths {
@@ -59,29 +60,33 @@ function Initialize-LogPaths {
 
 function Start-LogRun {
     $script:logWriteFailureWarned = $null
+    $script:logRunHeaderPending = $null
     if ($script:FullLogging) { return }
 
     $runHeader = "=== Run: " + (Get-Date -Format "yyyy-MM-dd HHmmss") + " ==="
+    $script:logRunHeaderPending = @{}
     foreach ($target in @(
         @{ FilePath = $script:logErrorFile; PriorVar = 'logErrorPriorContent' },
         @{ FilePath = $script:logWarnFile;  PriorVar = 'logWarnPriorContent'  }
     )) {
         if ([string]::IsNullOrEmpty($target.FilePath)) { continue }
+        $script:logRunHeaderPending[$target.FilePath] = $runHeader
         try {
             $prior = if (Test-Path -LiteralPath $target.FilePath) { [System.IO.File]::ReadAllText($target.FilePath) } else { "" }
             Set-Variable -Scope Script -Name $target.PriorVar -Value $prior
-            Invoke-MutexGuardedWrite { $runHeader | Out-File -FilePath $target.FilePath -Append -Encoding UTF8 }
         } catch {
             # Report straight to the console rather than through Write-Log:
             # Write-Log would route a Warn back
             # into this same locked file and throw again, uncaught.
-            $warnLine = Format-LogLine -Message ("Could not start a new run header in '" + $target.FilePath + "' - it may be locked or otherwise inaccessible. This run's own entries will still be appended, just without a run separator: " + $_) -Level "Warn"
+            $warnLine = Format-LogLine -Message ("Could not read '" + $target.FilePath + "' at the start of the run - it may be locked or otherwise inaccessible. This run's own entries will still be added to it, but may stay at the bottom instead of moving to the top: " + $_) -Level "Warn"
             try { Write-LogLineToHost -Line $warnLine -Level "Warn" } catch { }
         }
     }
 }
 
 function Complete-LogRun {
+    # A line logged between runs doesn't belong under this run's header.
+    $script:logRunHeaderPending = $null
     foreach ($target in @(
         @{ FilePath = $script:logErrorFile; Prior = $script:logErrorPriorContent },
         @{ FilePath = $script:logWarnFile;  Prior = $script:logWarnPriorContent  }
@@ -92,7 +97,9 @@ function Complete-LogRun {
                 $current = [System.IO.File]::ReadAllText($target.FilePath)
                 if ($current.StartsWith($target.Prior, [System.StringComparison]::Ordinal)) {
                     $thisRunContent = $current.Substring($target.Prior.Length)
-                    [System.IO.File]::WriteAllText($target.FilePath, ($thisRunContent + $target.Prior), [System.Text.Encoding]::UTF8)
+                    if ($thisRunContent.Length -gt 0) {
+                        [System.IO.File]::WriteAllText($target.FilePath, ($thisRunContent + $target.Prior), [System.Text.Encoding]::UTF8)
+                    }
                 }
                 # else: content no longer starts with what Start-LogRun captured
                 # (shouldn't happen) - leave it untouched rather than guess.
@@ -183,9 +190,15 @@ function Write-LogLineToHost {
 function Write-LogLineToFile {
     param([string]$FilePath, [string]$Line)
     if ([string]::IsNullOrEmpty($FilePath)) { return }
+    $text = $Line + [System.Environment]::NewLine
+    $pendingHeaders = $script:logRunHeaderPending
+    if ($null -ne $pendingHeaders -and $pendingHeaders.ContainsKey($FilePath)) {
+        $text = $pendingHeaders[$FilePath] + [System.Environment]::NewLine + $text
+    }
     Invoke-MutexGuardedWrite {
         try {
-            [System.IO.File]::AppendAllText($FilePath, $Line + [System.Environment]::NewLine, [System.Text.Encoding]::UTF8)
+            [System.IO.File]::AppendAllText($FilePath, $text, [System.Text.Encoding]::UTF8)
+            if ($null -ne $pendingHeaders) { $pendingHeaders.Remove($FilePath) }
         } catch {
             # Never fatal - losing a log line must not take the run down.
             # Warned once per file per run.

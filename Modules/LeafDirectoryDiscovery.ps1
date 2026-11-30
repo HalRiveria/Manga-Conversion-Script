@@ -190,41 +190,39 @@ function New-ZippableLeafDirProvider {
         throw ("New-ZippableLeafDirProvider: -ScanPath does not exist or is not a directory: '" + $ScanPath + "'")
     }
 
-    $dirStack = [System.Collections.Generic.Stack[string]]::new()
-    $dirStack.Push($ScanPath)
-    $state = @{ CurrentEnumerator = $null }
+    # One open enumerator per folder level. A subfolder is walked to its end
+    # before the next sibling, so folders come out in listing order.
+    $enumeratorStack = [System.Collections.Generic.Stack[object]]::new()
+    $state = @{ NextDir = $ScanPath }
 
     return {
         while ($true) {
-            if ($null -eq $state.CurrentEnumerator) {
-                if ($dirStack.Count -eq 0) { return $null }
-                $currentDir = $dirStack.Pop()
+            if ($null -ne $state.NextDir) {
+                $currentDir = $state.NextDir
+                $state.NextDir = $null
                 try {
-                    $state.CurrentEnumerator = [System.IO.Directory]::EnumerateDirectories($currentDir).GetEnumerator()
+                    $enumeratorStack.Push([System.IO.Directory]::EnumerateDirectories($currentDir).GetEnumerator())
                 } catch {
                     Write-Log ("Could not enumerate '" + $currentDir + "' during leaf-directory scan - skipping it, continuing with the rest of the tree: " + $_) -Level Warn
-                    $state.CurrentEnumerator = $null
-                    continue
                 }
             }
+            if ($enumeratorStack.Count -eq 0) { return $null }
 
+            $top = $enumeratorStack.Peek()
             $hasNext = $false
             try {
-                $hasNext = $state.CurrentEnumerator.MoveNext()
+                $hasNext = $top.MoveNext()
             } catch {
                 Write-Log ("Leaf-directory scan hit an error partway through a directory - skipping the rest of it, continuing with the rest of the tree: " + $_) -Level Warn
-                $state.CurrentEnumerator.Dispose()
-                $state.CurrentEnumerator = $null
-                continue
             }
 
             if (-not $hasNext) {
-                $state.CurrentEnumerator.Dispose()
-                $state.CurrentEnumerator = $null
+                $top.Dispose()
+                $null = $enumeratorStack.Pop()
                 continue
             }
 
-            $childPath = $state.CurrentEnumerator.Current
+            $childPath = $top.Current
 
             $dirInfo = [System.IO.DirectoryInfo]::new($childPath)
             # Reparse-point guard - DOCUMENTED
@@ -238,7 +236,7 @@ function New-ZippableLeafDirProvider {
                 -ExcludeStagingDirs $ExcludeStagingDirs -ForceRezip $ForceRezip
             if ($null -ne $candidate) { return $candidate }
 
-            $dirStack.Push($childPath)
+            $state.NextDir = $childPath
         }
     }.GetNewClosure()
 }
