@@ -124,7 +124,7 @@ Full Pipeline leaves a chapter folder as it is, and says why in the summary and 
 - a file failed to convert,
 - a file name clashes with an existing `.jxl` that wasn't made from it,
 - an AVIF couldn't be inspected, or
-- the folder holds both an `.avif` and the `.webp` made from it (when "Delete Original" is off for animated files).
+- the folder holds both an `.avif` and a `.webp` of the same name (for example, when "Delete Original" is off for animated files).
 
 Fix the cause and run it again. Finished chapters are skipped.
 
