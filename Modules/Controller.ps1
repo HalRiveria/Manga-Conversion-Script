@@ -1495,7 +1495,7 @@ function Invoke-MainLoop {
             & $CompleteLogRunHandler
         } else {
             $elapsedString = Format-ElapsedTime -Elapsed $runStopwatch.Elapsed
-            $summaryLines = Get-SummaryLines -Stats $stats -ElapsedString $elapsedString -ModeFlags $resolved
+            $summaryLines = Get-SummaryLines -Stats $stats -ElapsedString $elapsedString -ModeFlags $resolved -FullLogging $script:FullLogging
             Write-SummaryReport -Lines $summaryLines -FullLogging $script:FullLogging
             & $CompleteLogRunHandler
         }
