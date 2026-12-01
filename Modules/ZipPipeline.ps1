@@ -300,12 +300,6 @@ function Invoke-ZipOnlyPipeline {
             }
             return $totals
         }
-
-        $zoCompleteMsg = "Zip-only processing complete: " + $totals.ZippedSuccess + " zipped, " + $totals.ZippedFail + " failed."
-        if ($totals.ForceStoppedCount -gt 0) {
-            $zoCompleteMsg += (" " + $totals.ForceStoppedCount + " job(s) force-stopped on abort.")
-        }
-        Write-Log $zoCompleteMsg -Level Summary
     } finally {
         Complete-CcrAllSeriesProgressIfEnabled
     }
