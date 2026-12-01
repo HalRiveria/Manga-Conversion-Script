@@ -33,9 +33,11 @@ $ErrorActionPreference = "Stop"
 # its own inline copies, so all four need a stub defined BEFORE it's
 # dot-sourced, same as Write-Log below.
 $script:logMessages = [System.Collections.Generic.List[string]]::new()
+$script:logLeveled  = [System.Collections.Generic.List[string]]::new()
 function Write-Log {
     param([string]$Message, [string]$Level = "Info")
     $script:logMessages.Add($Message)
+    $script:logLeveled.Add("[" + $Level + "] " + $Message)
     Write-Host ("  [log:" + $Level + "] " + $Message) -ForegroundColor DarkGray
 }
 function Test-AbortSignal { return $false }   # Scenario O never triggers an abort
@@ -113,7 +115,9 @@ Write-Host ""
 
 # ==============================================================================
 #  Scenario C: former-container guard - a leaf-shaped dir containing an
-#  existing .zip (and no qualifying files) is skipped, with a Warn log.
+#  existing .zip (and no qualifying files) is skipped, with an Info log: that's
+#  a series whose chapters are all zipped, normal on every later run. With
+#  page images loose next to the .zip it's a Warn - those won't be zipped.
 # ==============================================================================
 Write-Host "=== Scenario C: former-container guard (basic) ===" -ForegroundColor Cyan
 $rootC = New-Dir "scenario-c"
@@ -123,7 +127,19 @@ $script:logMessages.Clear()
 
 $resultC = Get-ZippableLeafDirs -ScanPath $rootC -QualifyingExtensions $imgExts
 Test-Assert ($resultC.Count -eq 0) "a folder containing only a .zip is not treated as a zip candidate"
-Test-Assert (($script:logMessages | Where-Object { $_ -like "*SKIPPING*existing .zip*" }).Count -eq 1) "a Warn-level skip message was logged explaining why"
+Test-Assert (($script:logMessages | Where-Object { $_ -like "*SKIPPING*existing .zip*" }).Count -eq 1) "a skip message was logged explaining why"
+Test-Assert (@($script:logLeveled | Where-Object { $_ -like "*Old Chapter*existing .zip*" -and $_ -notlike "``[Info``]*" }).Count -eq 0) "a finished series is logged at Info, not as a warning"
+
+$dirC2 = New-Dir "scenario-c\Finished With Cover"
+New-FileIn -DirPath $dirC2 -Name "Chapter 1.zip" | Out-Null
+New-FileIn -DirPath $dirC2 -Name "cover.jpg" | Out-Null
+$dirC3 = New-Dir "scenario-c\Loose Pages"
+New-FileIn -DirPath $dirC3 -Name "Chapter 1.zip" | Out-Null
+New-FileIn -DirPath $dirC3 -Name "page1.jpg" | Out-Null
+$resultC2 = Get-ZippableLeafDirs -ScanPath $rootC -QualifyingExtensions $imgExts
+Test-Assert ($resultC2.Count -eq 0) "neither is a zip candidate"
+Test-Assert (@($script:logLeveled | Where-Object { $_ -like "``[Info``]*Finished With Cover*existing .zip*" }).Count -eq 1) "a finished series with only its cover next to the zips is logged at Info"
+Test-Assert (@($script:logLeveled | Where-Object { $_ -like "``[Warn``]*Loose Pages*existing .zip*" }).Count -eq 1) "page images loose next to a .zip still get a warning"
 Write-Host ""
 
 # ==============================================================================
@@ -446,7 +462,7 @@ Test-Assert ($touchedO -contains $leaf1O -and $touchedO -contains $leaf2O) "both
 Write-Host ""
 
 # ==============================================================================
-#  Scenario N3: the provider hands out folders in the order the file system
+#  Scenario N3: both scans hand out folders in the order the file system
 #  lists them (alphabetical on NTFS) at every level - series, the volumes
 #  inside a series, and chapters - with a leaf sitting next to a series
 #  taking its own place in that order.
@@ -468,6 +484,12 @@ while ($true) {
 }
 $expectedN3 = "A Series\Chapter 1|A Series\Chapter 2|B One-Shot|C Series\Volume 1\Chapter 1|C Series\Volume 2\Chapter 1|D Series\Chapter 1"
 Test-Assert (($orderN3 -join "|") -eq $expectedN3) ("series, volumes and chapters come out in order (got: " + ($orderN3 -join "|") + ")")
+$batchN3 = Get-ZippableLeafDirs -ScanPath $rootN3 -QualifyingExtensions $imgExts
+$batchOrderN3 = @($batchN3 | ForEach-Object { $_.Dir.FullName.Substring($rootN3.Length + 1) }) -join "|"
+Test-Assert ($batchOrderN3 -eq $expectedN3) ("the batch scan gives the same order (got: " + $batchOrderN3 + ")")
+$volumesN3 = Get-SeriesChapters -SeriesPath (Join-Path $rootN3 "C Series") -QualifyingExtensions $imgExts
+$volumeOrderN3 = @($volumesN3 | ForEach-Object { $_.Dir.Parent.Name }) -join "|"
+Test-Assert ($volumeOrderN3 -eq "Volume 1|Volume 2") ("so a series' chapters are in volume order (got: " + $volumeOrderN3 + ")")
 Write-Host ""
 
 # ==============================================================================

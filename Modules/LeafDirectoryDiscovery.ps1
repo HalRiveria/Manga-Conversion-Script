@@ -36,16 +36,18 @@ function Test-ZippableLeafDirCandidate {
         }
     } catch { }
 
-    if ($existingZipsHere.Count -gt 0) {
-        Write-Log ("SKIPPING '" + $Dir.FullName + "' as a zip candidate: contains " + $existingZipsHere.Count + " existing .zip file(s) directly inside it - likely a container folder left behind after its subfolders were individually zipped, not a genuine leaf. Not zipping to avoid archiving those .zip files into a wrapper.") -Level Warn
-        return $null
-    }
-    if ($qualifyingFiles.Count -eq 0) { return $null }
     # A folder whose only images are cover.* is a series folder holding its
     # cover, not a chapter.
     $hasPage = $false
     foreach ($f in $qualifyingFiles) {
         if ([System.IO.Path]::GetFileNameWithoutExtension($f.Name) -ine 'cover') { $hasPage = $true; break }
+    }
+
+    if ($existingZipsHere.Count -gt 0) {
+        # Without pages this is a finished series, normal on every later run.
+        $skipLevel = if ($hasPage) { "Warn" } else { "Info" }
+        Write-Log ("SKIPPING '" + $Dir.FullName + "' as a zip candidate: contains " + $existingZipsHere.Count + " existing .zip file(s) directly inside it - likely a container folder left behind after its subfolders were individually zipped, not a genuine leaf. Not zipping to avoid archiving those .zip files into a wrapper.") -Level $skipLevel
+        return $null
     }
     if (-not $hasPage) { return $null }
 
@@ -123,54 +125,61 @@ function Get-ZippableLeafDirs {
         throw ("Get-ZippableLeafDirs: -ScanPath does not exist or is not a directory: '" + $ScanPath + "'")
     }
 
-    $results  = [System.Collections.Generic.List[hashtable]]::new()
-    $dirStack = [System.Collections.Generic.Stack[string]]::new()
-    $dirStack.Push($ScanPath)
+    $results = [System.Collections.Generic.List[hashtable]]::new()
+    # One open enumerator per folder level. A subfolder is walked to its end
+    # before the next sibling, so folders come out in listing order.
+    # DOCUMENTED DUPLICATE of New-ZippableLeafDirProvider's walk below - keep both in sync.
+    $enumeratorStack = [System.Collections.Generic.Stack[object]]::new()
+    $nextDir = $ScanPath
 
-    while ($dirStack.Count -gt 0) {
-        $currentDir = $dirStack.Pop()
-        $enumerator = $null
-        try {
-            $enumerator = [System.IO.Directory]::EnumerateDirectories($currentDir).GetEnumerator()
-        } catch {
-            Write-Log ("Could not enumerate '" + $currentDir + "' during leaf-directory scan - skipping it, continuing with the rest of the tree: " + $_) -Level Warn
-            continue
-        }
-
-        try {
-            while ($true) {
-                $hasNext = $false
+    try {
+        while ($true) {
+            if ($null -ne $nextDir) {
+                $currentDir = $nextDir
+                $nextDir = $null
                 try {
-                    $hasNext = $enumerator.MoveNext()
+                    $enumeratorStack.Push(@{ Path = $currentDir; Enumerator = [System.IO.Directory]::EnumerateDirectories($currentDir).GetEnumerator() })
                 } catch {
-                    Write-Log ("Leaf-directory scan hit an error partway through '" + $currentDir + "' - skipping the rest of it, continuing with the rest of the tree: " + $_) -Level Warn
-                    break
-                }
-                if (-not $hasNext) { break }
-
-                $childPath = $enumerator.Current
-                $dirInfo = [System.IO.DirectoryInfo]::new($childPath)
-                # Reparse-point guard - see
-                # Get-FilesRecursiveSafe above for the failure mode
-                # (a self-pointing junction produces 64
-                # duplicate candidates for the same physical folder).
-                # Skipped entirely, not just excluded from recursion - a
-                # junction/symlink isn't real content this location owns,
-                # so it's neither a leaf candidate nor safe to descend
-                # into. DOCUMENTED DUPLICATE, keep in sync with the other
-                # four copies in this file.
-                if (($dirInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-                $candidate = Test-ZippableLeafDirCandidate -Dir $dirInfo -QualifyingExtensions $QualifyingExtensions `
-                    -ExcludeStagingDirs $ExcludeStagingDirs -ForceRezip $ForceRezip
-                if ($null -ne $candidate) {
-                    $results.Add($candidate)
-                } else {
-                    $dirStack.Push($childPath)
+                    Write-Log ("Could not enumerate '" + $currentDir + "' during leaf-directory scan - skipping it, continuing with the rest of the tree: " + $_) -Level Warn
                 }
             }
-        } finally {
-            $enumerator.Dispose()
+            if ($enumeratorStack.Count -eq 0) { break }
+
+            $top = $enumeratorStack.Peek()
+            $hasNext = $false
+            try {
+                $hasNext = $top.Enumerator.MoveNext()
+            } catch {
+                Write-Log ("Leaf-directory scan hit an error partway through '" + $top.Path + "' - skipping the rest of it, continuing with the rest of the tree: " + $_) -Level Warn
+            }
+            if (-not $hasNext) {
+                $top.Enumerator.Dispose()
+                $null = $enumeratorStack.Pop()
+                continue
+            }
+
+            $childPath = $top.Enumerator.Current
+            $dirInfo = [System.IO.DirectoryInfo]::new($childPath)
+            # Reparse-point guard - see
+            # Get-FilesRecursiveSafe above for the failure mode
+            # (a self-pointing junction produces 64
+            # duplicate candidates for the same physical folder).
+            # Skipped entirely, not just excluded from recursion - a
+            # junction/symlink isn't real content this location owns,
+            # so it's neither a leaf candidate nor safe to descend
+            # into. DOCUMENTED DUPLICATE, keep in sync with the other
+            # four copies in this file.
+            if (($dirInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            $candidate = Test-ZippableLeafDirCandidate -Dir $dirInfo -QualifyingExtensions $QualifyingExtensions `
+                -ExcludeStagingDirs $ExcludeStagingDirs -ForceRezip $ForceRezip
+            if ($null -ne $candidate) {
+                $results.Add($candidate)
+            } else {
+                $nextDir = $childPath
+            }
         }
+    } finally {
+        foreach ($e in $enumeratorStack) { $e.Enumerator.Dispose() }
     }
 
     return ,$results
@@ -192,6 +201,7 @@ function New-ZippableLeafDirProvider {
 
     # One open enumerator per folder level. A subfolder is walked to its end
     # before the next sibling, so folders come out in listing order.
+    # DOCUMENTED DUPLICATE of Get-ZippableLeafDirs's walk above - keep both in sync.
     $enumeratorStack = [System.Collections.Generic.Stack[object]]::new()
     $state = @{ NextDir = $ScanPath }
 
@@ -201,7 +211,7 @@ function New-ZippableLeafDirProvider {
                 $currentDir = $state.NextDir
                 $state.NextDir = $null
                 try {
-                    $enumeratorStack.Push([System.IO.Directory]::EnumerateDirectories($currentDir).GetEnumerator())
+                    $enumeratorStack.Push(@{ Path = $currentDir; Enumerator = [System.IO.Directory]::EnumerateDirectories($currentDir).GetEnumerator() })
                 } catch {
                     Write-Log ("Could not enumerate '" + $currentDir + "' during leaf-directory scan - skipping it, continuing with the rest of the tree: " + $_) -Level Warn
                 }
@@ -211,18 +221,18 @@ function New-ZippableLeafDirProvider {
             $top = $enumeratorStack.Peek()
             $hasNext = $false
             try {
-                $hasNext = $top.MoveNext()
+                $hasNext = $top.Enumerator.MoveNext()
             } catch {
-                Write-Log ("Leaf-directory scan hit an error partway through a directory - skipping the rest of it, continuing with the rest of the tree: " + $_) -Level Warn
+                Write-Log ("Leaf-directory scan hit an error partway through '" + $top.Path + "' - skipping the rest of it, continuing with the rest of the tree: " + $_) -Level Warn
             }
 
             if (-not $hasNext) {
-                $top.Dispose()
+                $top.Enumerator.Dispose()
                 $null = $enumeratorStack.Pop()
                 continue
             }
 
-            $childPath = $top.Current
+            $childPath = $top.Enumerator.Current
 
             $dirInfo = [System.IO.DirectoryInfo]::new($childPath)
             # Reparse-point guard - DOCUMENTED

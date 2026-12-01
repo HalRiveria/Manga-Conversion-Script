@@ -199,13 +199,21 @@ if (Test-Path -LiteralPath $zipA3) {
 Write-Host ""
 
 # ==============================================================================
-#  Scenario B: no qualifying leaf directories - all totals stay zero, a
-#  clear warning is logged, no error.
+#  Scenario B: no qualifying leaf directories - all totals stay zero, an
+#  Info line says so, and nothing goes to the Warnings or Errors log (it's
+#  what a re-run on a finished library looks like).
 # ==============================================================================
 Write-Host "=== Scenario B: no candidates found ===" -ForegroundColor Cyan
 $rootB = New-Dir "scenario-b-empty"
 
-$totalsB = Invoke-ZipOnlyPipeline -Path $rootB -MaxParallel 2 -PermanentDelete $true
+New-FileIn -DirPath (New-Dir "scenario-b-empty\Finished Series") -Name "Chapter 1.zip" | Out-Null
+$warnLengthB = if (Test-Path -LiteralPath $script:logWarnFile) { (Get-Item -LiteralPath $script:logWarnFile).Length } else { 0 }
+$totalsB = $null
+$outputB = @(& { $script:totalsB = Invoke-ZipOnlyPipeline -Path $rootB -MaxParallel 2 -PermanentDelete $true } 6>&1 | ForEach-Object { "$_" })
+$totalsB = $script:totalsB
+$warnLengthAfterB = if (Test-Path -LiteralPath $script:logWarnFile) { (Get-Item -LiteralPath $script:logWarnFile).Length } else { 0 }
+Test-Assert (@($outputB | Where-Object { $_ -like "*``[Info``] Zip-only: no qualifying leaf directories found." }).Count -eq 1) "the run says it found nothing to zip"
+Test-Assert ($warnLengthAfterB -eq $warnLengthB) "a finished series adds nothing to the Warnings log"
 Test-Assert ($totalsB.CandidateCount -eq 0) "0 candidates found in an empty tree"
 Test-Assert ($totalsB.ZippedSuccess -eq 0 -and $totalsB.ZippedFail -eq 0) "no zip attempts were made"
 Write-Host ""
