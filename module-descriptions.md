@@ -392,9 +392,9 @@ Finds the folders the tool works on: "leaf" chapter folders that should be zippe
 
 | Function | What it does |
 |---|---|
-| `Get-ZippableLeafDirs` | Eager scan under a path. Returns a `List[hashtable]` of `@{ Dir; ZipOut }` for every folder that should be zipped. Throws if the path doesn't exist. |
-| `New-ZippableLeafDirProvider` | Same scan, but incremental: returns a scriptblock that yields one candidate per call and `$null` when finished, so zipping can start before a large tree is fully scanned. Folders come out in the order the file system lists them, each subfolder walked to its end before the next one (alphabetical on NTFS). Throws if the path doesn't exist. |
-| `Test-ZippableLeafDirCandidate` | The decision for one folder: returns `@{ Dir; ZipOut }` if it should be zipped, otherwise `$null`. A folder whose only qualifying files are named `cover.*` is not a candidate (it's a series folder holding its cover), so Zip Folders never zips one. Shared by both scans above. |
+| `Get-ZippableLeafDirs` | Eager scan under a path. Returns a `List[hashtable]` of `@{ Dir; ZipOut }` for every folder that should be zipped, in the order the file system lists them, each subfolder walked to its end before the next one (alphabetical on NTFS). Throws if the path doesn't exist. |
+| `New-ZippableLeafDirProvider` | Same scan, but incremental: returns a scriptblock that yields one candidate per call and `$null` when finished, so zipping can start before a large tree is fully scanned. Folders come out in the same order as above. Throws if the path doesn't exist. |
+| `Test-ZippableLeafDirCandidate` | The decision for one folder: returns `@{ Dir; ZipOut }` if it should be zipped, otherwise `$null`. A folder whose only qualifying files are named `cover.*` is not a candidate (it's a series folder holding its cover), so Zip Folders never zips one. A folder with a `.zip` directly in it is never a candidate either: that's logged at Info for a finished series (no page images), and as a warning when page images sit next to the `.zip`. Shared by both scans above. |
 | `New-SeriesProvider` | Returns a scriptblock that yields one series folder (`DirectoryInfo`) per call, lazily, and `$null` at the end. Descends into category folders (see below). |
 | `Test-SeriesCategoryFolder` | True if a folder is a category folder (it holds series, not chapter content). |
 | `Get-SeriesChapters` | Runs `Get-ZippableLeafDirs` on one series and returns its chapters; on failure it logs a warning and returns an empty list. |

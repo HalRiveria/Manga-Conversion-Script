@@ -296,7 +296,7 @@ function Invoke-ZipOnlyPipeline {
             if ($totals.Aborted) {
                 Write-Log "Zip-only: aborted before any leaf directory was found." -Level Warn
             } else {
-                Write-Log "Zip-only: no qualifying leaf directories found." -Level Warn
+                Write-Log "Zip-only: no qualifying leaf directories found."
             }
             return $totals
         }
