@@ -418,6 +418,24 @@ $script:fullPipelineEngineWorker = {
             $classified = Get-OrCreateFullPipelineChapterClassification -Cache $ChapterClassificationCache -ChapterInfo $chapterInfo `
                 -MagickExe $MagickExe -LooseImageExtensions $LooseImageExtensions -EventQueue $EventQueue -ZipBlockReasons $ZipBlockReasons
 
+            # A .webp named like one of the chapter's animated .avif files is
+            # the animated engine's output file, whatever it holds now (a
+            # 0-byte one is left by a force-killed run). Converting it here
+            # would race that engine and could leave only a still of the animation.
+            $images = $classified.Images
+            if ($AnimatedEnabled -and $classified.AnimatedFiles.Count -gt 0) {
+                $animatedOutputs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                foreach ($f in $classified.AnimatedFiles) { $null = $animatedOutputs.Add([System.IO.Path]::ChangeExtension($f.FullName, ".webp")) }
+                $images = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+                foreach ($f in $classified.Images) {
+                    if ($animatedOutputs.Contains($f.FullName)) {
+                        Write-Log ("Not converting '" + $f.FullName + "' to .jxl: an animated .avif of the same name converts to this file.")
+                    } else {
+                        $images.Add($f)
+                    }
+                }
+            }
+
             $skippedAnimated = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
             if (-not $AnimatedEnabled) {
                 $imagePathSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -429,7 +447,7 @@ $script:fullPipelineEngineWorker = {
                 ConvertedCount = 0; FailedCount = 0; SkippedCount = 0; DeletedCount = 0; DeleteFailedCount = 0
                 InspectFailedCount = 0; ForceKilledCount = 0
                 SkippedPaths = [System.Collections.Generic.List[string]]::new()
-                TotalFiles = $classified.Images.Count + $skippedAnimated.Count
+                TotalFiles = $images.Count + $skippedAnimated.Count
             }
             $chapterResults[$chapterInfo] = $cr
 
@@ -449,7 +467,7 @@ $script:fullPipelineEngineWorker = {
             }
 
             $allJobs = [System.Collections.Generic.List[hashtable]]::new()
-            foreach ($img in $classified.Images) {
+            foreach ($img in $images) {
                 $srcPath = $img.FullName
                 if ((Get-NeverConvertedExtensions) -icontains [System.IO.Path]::GetExtension($srcPath)) {
                     Write-Log ("SKIPPING '" + $srcPath + "': not converted by this project (see Get-NeverConvertedExtensions's own comment for why). File left untouched.") -Level Warn

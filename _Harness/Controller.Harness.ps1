@@ -833,7 +833,7 @@ Write-Host ""
 
 # ==============================================================================
 #  Scenario H: CCR wiring - real CleanConsoleRendering.ps1 functions get
-#  called, series resolves once its one chapter completes, merged Detail
+#  called, series resolves once its chapters complete, merged Detail
 #  string actually concatenates both engines' sub-summaries.
 # ==============================================================================
 Write-Host "=== Scenario H: CCR event emission with a merged Warning detail ===" -ForegroundColor Cyan
@@ -841,6 +841,14 @@ $chH = New-Dir "scenario-h\CCR Series\Chapter 1"
 New-FakeImageIn -DirPath $chH -Name "page1.jpg" | Out-Null
 $webpH = [System.IO.Path]::ChangeExtension((New-FakeAvifIn -DirPath $chH -Name "anim1.avif"), ".webp")
 [System.IO.File]::WriteAllText($webpH, "pre-existing webp")   # forces a Skipped (Warning) animated outcome, Overwrite defaults false
+# Chapter 2 gets a Warning too, from a skipped animated .webp, with no .avif
+# of the same name to keep it from being zipped.
+$chH2 = New-Dir "scenario-h\CCR Series\Chapter 2"
+New-FakeImageIn -DirPath $chH2 -Name "page1.jpg" | Out-Null
+$webpBytesH2 = New-Object byte[] 24
+[System.Text.Encoding]::ASCII.GetBytes("VP8X").CopyTo($webpBytesH2, 12)
+$webpBytesH2[20] = 0x02
+[System.IO.File]::WriteAllBytes((Join-Path $chH2 "anim2.webp"), $webpBytesH2)
 
 $script:CleanConsoleOutputEnabled = $true
 try {
@@ -849,9 +857,10 @@ try {
     $script:CleanConsoleOutputEnabled = $false
 }
 
-Test-Assert ($script:ccrActiveSeries.Count -eq 0) "the series resolved and left the active registry once its chapter completed"
+Test-Assert ($script:ccrActiveSeries.Count -eq 0) "the series resolved and left the active registry once its chapters completed"
 Test-Assert ($totalsH.ConvertedAnimatedSkipped -eq 1) "the animated file was skipped (pre-existing output, Overwrite off)"
-Test-Assert ($totalsH.ZipCreatedSuccess -eq 1) "a Warning-tier outcome (a skip, not a failure) did NOT block zipping"
+Test-Assert ($totalsH.ConvertedImageSkipped -eq 1 -and $totalsH.ZipCreatedSuccess -eq 1 -and (Test-Path -LiteralPath ($chH2 + ".zip"))) "a Warning-tier outcome (a skip, not a failure) did NOT block zipping"
+Test-Assert ((Test-Path -LiteralPath $webpH) -and -not (Test-Path -LiteralPath ($chH + ".zip"))) "the chapter holding an .avif and its .webp keeps both and isn't zipped"
 Write-Host ""
 
 # ==============================================================================
@@ -1871,6 +1880,10 @@ Write-Host ""
 #  by a force-killed run) as not converted, with Overwrite off - it
 #  reconverts instead of skipping and zipping the unconverted AVIF. A real
 #  (non-empty) .webp in a second chapter is still skipped.
+#  The image engine must leave that .webp alone: it's the animated engine's
+#  output file. Converting it too would turn the new animation's first frame
+#  into a .jxl and delete the .webp, with the .avif already gone. One process
+#  slot (ZB2) puts the image job behind the animated one, the losing order.
 # ==============================================================================
 Write-Host "=== Scenario ZB: a 0-byte .webp from a killed run is reconverted, not skipped (Full Pipeline) ===" -ForegroundColor Cyan
 $chZB1 = New-Dir "scenario-zb\Series\Chapter 1"
@@ -1884,6 +1897,39 @@ $totalsZB = Invoke-FullPipeline -Path (Join-Path $scratchDir "scenario-zb") -Cjx
     -FullPipelineMaxConcurrentProcs 2 -FullLogging $false -PermanentDelete $true -AnimatedOverwrite $false
 Test-Assert ($totalsZB.ConvertedAnimatedSuccess -eq 1) ("the 0-byte .webp's source was reconverted (converted " + $totalsZB.ConvertedAnimatedSuccess + ")")
 Test-Assert ($totalsZB.ConvertedAnimatedSkipped -eq 1) ("only the chapter with a real, non-empty .webp was skipped (skipped " + $totalsZB.ConvertedAnimatedSkipped + ")")
+function Get-ZBZipEntries {
+    param([string]$ZipPath)
+    if (-not (Test-Path -LiteralPath $ZipPath)) { return "<not zipped>" }
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try { return (@($zip.Entries | Sort-Object FullName | ForEach-Object { $_.FullName + $(if ($_.Length -eq 0) { "(0 bytes)" }) }) -join ",") } finally { $zip.Dispose() }
+}
+$entriesZB = Get-ZBZipEntries ($chZB1 + ".zip")
+Test-Assert ($entriesZB -eq "p03.webp") ("the zip holds the new .webp and no still .jxl of it (got " + $entriesZB + ")")
+Test-Assert ($totalsZB.ConvertedImageSuccess -eq 0 -and $totalsZB.ConvertedImageFail -eq 0) ("the image engine didn't touch either .webp (converted " + $totalsZB.ConvertedImageSuccess + ", failed " + $totalsZB.ConvertedImageFail + ")")
+Test-Assert ((Test-Path -LiteralPath (Join-Path $chZB2 "p01.avif")) -and (Test-Path -LiteralPath (Join-Path $chZB2 "p01.webp")) -and -not (Test-Path -LiteralPath ($chZB2 + ".zip"))) "the chapter with the real .webp keeps both files and isn't zipped"
+
+Write-Host "=== Scenario ZB2: the same with one process slot, a normal page alongside, and Overwrite on ===" -ForegroundColor Cyan
+$chZB3 = New-Dir "scenario-zb2\Series\Chapter 1"
+New-FakeAvifIn -DirPath $chZB3 -Name "p03.avif" -Frames 5 | Out-Null
+[System.IO.File]::WriteAllBytes((Join-Path $chZB3 "p03.webp"), [byte[]]@())
+New-FakeImageIn -DirPath $chZB3 -Name "p04.jpg" | Out-Null
+$chZB4 = New-Dir "scenario-zb2\Series\Chapter 2"
+New-FakeAvifIn -DirPath $chZB4 -Name "p01.avif" -Frames 5 | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $chZB4 "p01.webp"), "real earlier output")
+$totalsZB2 = Invoke-FullPipeline -Path (Join-Path $scratchDir "scenario-zb2") -CjxlExe $fakeCjxlExe -MagickExe $fakeMagickExe `
+    -FullPipelineMaxConcurrentProcs 1 -FullLogging $false -PermanentDelete $true -AnimatedOverwrite $true
+$entriesZB3 = Get-ZBZipEntries ($chZB3 + ".zip")
+Test-Assert ($entriesZB3 -like "p03.webp,p04.jxl*" -and $entriesZB3 -notlike "*p03.jxl*") ("one slot: the zip holds the new .webp and the normal page's .jxl (got " + $entriesZB3 + ")")
+$entriesZB4 = Get-ZBZipEntries ($chZB4 + ".zip")
+Test-Assert ($entriesZB4 -eq "p01.webp") ("overwrite on: the replaced .webp is zipped, not a still of it (got " + $entriesZB4 + ")")
+
+Write-Host "=== Scenario ZB3: with animated conversion off, a same-named .webp is converted as usual ===" -ForegroundColor Cyan
+$chZB5 = New-Dir "scenario-zb3\Series\Chapter 1"
+New-FakeAvifIn -DirPath $chZB5 -Name "p01.avif" -Frames 5 | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $chZB5 "p01.webp"), "a static page")
+$totalsZB3 = Invoke-FullPipeline -Path (Join-Path $scratchDir "scenario-zb3") -CjxlExe $fakeCjxlExe -MagickExe $fakeMagickExe `
+    -FullPipelineMaxConcurrentProcs 2 -FullLogging $false -PermanentDelete $true -AnimatedConversionEnabled $false
+Test-Assert ($totalsZB3.ConvertedImageSuccess -eq 1) ("nothing else writes that .webp, so the image engine converts it (converted " + $totalsZB3.ConvertedImageSuccess + ")")
 Write-Host ""
 
 # ==============================================================================
@@ -1936,7 +1982,7 @@ try {
     $chAP2 = New-Dir "scenario-ap2\Series\Overwrite Off"
     New-FakeImageIn -DirPath $chAP2 -Name "page1.jpg" | Out-Null
     New-FakeAvifIn -DirPath $chAP2 -Name "anim.avif" -Frames 5 | Out-Null
-    [System.IO.File]::WriteAllBytes((Join-Path $chAP2 "anim.webp"), $animatedWebpBytes)   # animated, like a real earlier conversion - a static one would be converted to .jxl by the image engine
+    [System.IO.File]::WriteAllBytes((Join-Path $chAP2 "anim.webp"), $animatedWebpBytes)   # animated, like a real earlier conversion - either way the image engine leaves it alone (Scenario ZB)
     $totalsAP2 = Invoke-APRun -Root "scenario-ap2" -Extra @{ AnimatedOverwrite = $false }
     $stAP2 = Get-APStatus "Overwrite Off"
     Test-Assert ($totalsAP2.ConvertedAnimatedSkipped -eq 1) "overwrite-off: sanity - the AVIF was skipped because its .webp exists"
