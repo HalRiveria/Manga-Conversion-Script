@@ -243,6 +243,20 @@ Test-Assert ($abortedLineB2.Count -ge 1) "the log reports the run was aborted be
 Write-Host ""
 
 # ==============================================================================
+#  Scenario B3: the pipeline prints no totals of its own - the end-of-run
+#  summary reports the same counts right after it.
+# ==============================================================================
+Write-Host "=== Scenario B3: no totals line of its own ===" -ForegroundColor Cyan
+$rootB3 = New-Dir "scenario-b3"
+New-FileIn -DirPath (New-Dir "scenario-b3\Chapter 1") -Name "page1.jpg" | Out-Null
+$script:totalsB3 = $null
+$outputB3 = @(& { $script:totalsB3 = Invoke-ZipOnlyPipeline -Path $rootB3 -MaxParallel 1 -PermanentDelete $true } 6>&1 | ForEach-Object { "$_" })
+Test-Assert ($script:totalsB3.ZippedSuccess -eq 1) "sanity check: the chapter was zipped"
+Test-Assert (@($outputB3 | Where-Object { $_ -like "*ZIP OK*" }).Count -eq 1) "sanity check: the per-chapter line is still logged"
+Test-Assert (@($outputB3 | Where-Object { $_ -like "*``[Summary``]*" }).Count -eq 0) ("no Summary-level line (got: " + (@($outputB3 | Where-Object { $_ -like "*``[Summary``]*" }) -join " / ") + ")")
+Write-Host ""
+
+# ==============================================================================
 #  Scenario C: -DeleteFolders $false - zips are created but source
 #  folders are left alone.
 # ==============================================================================
