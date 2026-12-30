@@ -31,8 +31,10 @@ function Test-Assert {
     }
 }
 
-$scratchDir = Join-Path ([System.IO.Path]::GetTempPath()) ("zipvalidation-harness-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+. (Join-Path $PSScriptRoot "HarnessScratch.ps1")
+$scratchDir = New-HarnessScratchDir -Prefix "zipvalidation-harness"
+# Not indented: the matching finally at the end of this file deletes $scratchDir.
+try {
 Write-Host ("Scratch dir: " + $scratchDir) -ForegroundColor DarkGray
 Write-Host ""
 
@@ -165,7 +167,7 @@ Write-Host ""
 #  Scenario F: a zip that can't be opened gets a message naming it
 # ==============================================================================
 Write-Host "=== Scenario F: missing zip -> clear error naming the file ===" -ForegroundColor Cyan
-$missingF = Join-Path ([System.IO.Path]::GetTempPath()) ("no-such-" + [guid]::NewGuid().ToString("N") + ".zip")
+$missingF = Join-Path $scratchDir "no-such.zip"
 $messageF = $null
 try { $null = Test-ZipArchive -ZipPath $missingF } catch { $messageF = $_.ToString() }
 Test-Assert ($null -ne $messageF -and $messageF -like ("*Could not open '" + $missingF + "' to verify it*")) "a missing zip throws a message that names the file and says what's wrong"
@@ -182,6 +184,8 @@ if ($script:failCount -eq 0) {
 }
 Write-Host "==============================================="
 
-try { Remove-Item -LiteralPath $scratchDir -Recurse -Force } catch { }
+} finally {
+    Remove-HarnessScratchDir -Path $scratchDir
+}
 
 if ($script:failCount -gt 0) { exit 1 } else { exit 0 }

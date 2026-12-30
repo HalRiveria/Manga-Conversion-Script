@@ -260,7 +260,9 @@ Write-Host ""
 #  leaves magick.exe running).
 # ==============================================================================
 Write-Host "=== Scenario A4: a force-killed parent takes its job-assigned children with it ===" -ForegroundColor Cyan
-$a4Script = Join-Path ([System.IO.Path]::GetTempPath()) ("abortpipeline-harness-job-" + [guid]::NewGuid().ToString("N") + ".ps1")
+. (Join-Path $PSScriptRoot "HarnessScratch.ps1")
+$scratchA4 = New-HarnessScratchDir -Prefix "abortpipeline-harness"
+$a4Script = Join-Path $scratchA4 "job.ps1"
 [System.IO.File]::WriteAllText($a4Script, @'
 param([string]$ModulePath, [string]$PidFile, [switch]$NoJob)
 . $ModulePath
@@ -275,7 +277,7 @@ $assigned = [ChildProcessJob]::Assign($child)
 
 function Invoke-A4ForceKillRun {
     param([bool]$UseJob)
-    $pidFile = Join-Path ([System.IO.Path]::GetTempPath()) ("abortpipeline-harness-jobpid-" + [guid]::NewGuid().ToString("N") + ".txt")
+    $pidFile = Join-Path $scratchA4 ("jobpid-" + $UseJob + ".txt")
     $argList = '-NoProfile -ExecutionPolicy Bypass -File "' + $a4Script + '" -ModulePath "' + (Join-Path $PSScriptRoot "..\Modules\AbortPipeline.ps1") + '" -PidFile "' + $pidFile + '"'
     if (-not $UseJob) { $argList += ' -NoJob' }
     $parentPsi = [System.Diagnostics.ProcessStartInfo]::new('powershell.exe', $argList)
@@ -295,13 +297,15 @@ function Invoke-A4ForceKillRun {
         if ($childAlive) { [System.Threading.Thread]::Sleep(100) }
     }
     if ($childAlive) { try { [System.Diagnostics.Process]::GetProcessById($childId).Kill() } catch { } }
-    try { [System.IO.File]::Delete($pidFile) } catch { }
     return @{ Assigned = $parts[1]; ChildAlive = $childAlive }
 }
 
-$a4WithJob = Invoke-A4ForceKillRun -UseJob $true
-$a4NoJob   = Invoke-A4ForceKillRun -UseJob $false
-try { [System.IO.File]::Delete($a4Script) } catch { }
+try {
+    $a4WithJob = Invoke-A4ForceKillRun -UseJob $true
+    $a4NoJob   = Invoke-A4ForceKillRun -UseJob $false
+} finally {
+    Remove-HarnessScratchDir -Path $scratchA4
+}
 
 Test-Assert ($a4WithJob.Assigned -eq "True") ("the child was assigned to the job (Assign returned '" + $a4WithJob.Assigned + "')")
 Test-Assert (-not $a4WithJob.ChildAlive) "with the job, the child died when its parent was force-killed"

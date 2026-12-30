@@ -70,8 +70,10 @@ function Test-Assert {
     }
 }
 
-$scratchDir = Join-Path ([System.IO.Path]::GetTempPath()) ("unwantedimage-harness-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+. (Join-Path $PSScriptRoot "HarnessScratch.ps1")
+$scratchDir = New-HarnessScratchDir -Prefix "unwantedimage-harness"
+# Not indented: the matching finally at the end of this file deletes $scratchDir.
+try {
 Write-Host ("Scratch dir: " + $scratchDir) -ForegroundColor DarkGray
 
 function New-RealImage {
@@ -1037,6 +1039,8 @@ if ($script:failCount -eq 0) {
 }
 Write-Host "==============================================="
 
-try { Remove-Item -LiteralPath $scratchDir -Recurse -Force } catch { }
+} finally {
+    Remove-HarnessScratchDir -Path $scratchDir
+}
 
 if ($script:failCount -gt 0) { exit 1 } else { exit 0 }

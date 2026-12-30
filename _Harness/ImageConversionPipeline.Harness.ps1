@@ -139,8 +139,10 @@ function Complete-ChapterProgress {
     & $originalCompleteChapterProgress -SeriesName $SeriesName -ChapterName $ChapterName -Status $Status -Detail $Detail
 }
 
-$scratchDir = Join-Path ([System.IO.Path]::GetTempPath()) ("icp-harness-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+. (Join-Path $PSScriptRoot "HarnessScratch.ps1")
+$scratchDir = New-HarnessScratchDir -Prefix "icp-harness"
+# Not indented: the matching finally at the end of this file deletes $scratchDir.
+try {
 Write-Host ("Scratch dir: " + $scratchDir) -ForegroundColor DarkGray
 Write-Host ""
 
@@ -1932,4 +1934,7 @@ if ($script:failCount -eq 0) {
 } else {
     Write-Host ($script:failCount.ToString() + " FAILED, " + $script:passCount.ToString() + " passed") -ForegroundColor Red
     exit 1
+}
+} finally {
+    Remove-HarnessScratchDir -Path $scratchDir
 }
