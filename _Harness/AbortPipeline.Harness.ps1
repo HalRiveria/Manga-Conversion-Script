@@ -262,6 +262,8 @@ Write-Host ""
 Write-Host "=== Scenario A4: a force-killed parent takes its job-assigned children with it ===" -ForegroundColor Cyan
 . (Join-Path $PSScriptRoot "HarnessScratch.ps1")
 $scratchA4 = New-HarnessScratchDir -Prefix "abortpipeline-harness"
+# Not indented: the matching finally at the end of this scenario's setup deletes $scratchA4.
+try {
 $a4Script = Join-Path $scratchA4 "job.ps1"
 [System.IO.File]::WriteAllText($a4Script, @'
 param([string]$ModulePath, [string]$PidFile, [switch]$NoJob)
@@ -300,9 +302,8 @@ function Invoke-A4ForceKillRun {
     return @{ Assigned = $parts[1]; ChildAlive = $childAlive }
 }
 
-try {
-    $a4WithJob = Invoke-A4ForceKillRun -UseJob $true
-    $a4NoJob   = Invoke-A4ForceKillRun -UseJob $false
+$a4WithJob = Invoke-A4ForceKillRun -UseJob $true
+$a4NoJob   = Invoke-A4ForceKillRun -UseJob $false
 } finally {
     Remove-HarnessScratchDir -Path $scratchA4
 }
