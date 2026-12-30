@@ -50,8 +50,10 @@ function Test-Assert {
     }
 }
 
-$scratchDir = Join-Path ([System.IO.Path]::GetTempPath()) ("chapterdispatch-harness-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+. (Join-Path $PSScriptRoot "HarnessScratch.ps1")
+$scratchDir = New-HarnessScratchDir -Prefix "chapterdispatch-harness"
+# Not indented: the matching finally at the end of this file deletes $scratchDir.
+try {
 Write-Host ("Scratch dir: " + $scratchDir) -ForegroundColor DarkGray
 Write-Host ""
 
@@ -749,7 +751,7 @@ Write-Host ""
 #  timeouts without the floor, ~10ms with it.
 # ==============================================================================
 Write-Host "=== Scenario 15: raised thread-pool floor keeps short-lived stream reads from starving ===" -ForegroundColor Cyan
-$probeScript15 = Join-Path ([System.IO.Path]::GetTempPath()) ("chapterdispatch-harness-tp-" + [guid]::NewGuid().ToString("N") + ".ps1")
+$probeScript15 = Join-Path $scratchDir "threadpool-probe.ps1"
 [System.IO.File]::WriteAllText($probeScript15, @'
 param([string]$ModulePath, [switch]$SkipFloor)
 . $ModulePath
@@ -774,7 +776,6 @@ try {
 }
 '@)
 $out15 = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $probeScript15 -ModulePath (Join-Path $PSScriptRoot "..\Modules\ChapterDispatch.ps1")
-Remove-Item -LiteralPath $probeScript15 -Force -ErrorAction SilentlyContinue
 $result15 = @($out15 | Where-Object { "$_" -like "RESULT *" }) -join ""
 Test-Assert ($result15 -like "RESULT done=True*") ("with the floor raised, an exited process's stream reads finish within 3s despite 2x-cores+8 pinned readers (got '" + $result15 + "')")
 
@@ -941,6 +942,8 @@ if ($script:failCount -eq 0) {
 }
 Write-Host "==============================================="
 
-try { Remove-Item -LiteralPath $scratchDir -Recurse -Force } catch { }
+} finally {
+    Remove-HarnessScratchDir -Path $scratchDir
+}
 
 if ($script:failCount -gt 0) { exit 1 } else { exit 0 }

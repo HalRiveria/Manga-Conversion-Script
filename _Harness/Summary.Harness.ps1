@@ -262,8 +262,8 @@ Write-Host ""
 #  the summary, and the full log keeps the timestamp and level
 # ==============================================================================
 Write-Host "=== Scenario H: with the real Logging.ps1 ===" -ForegroundColor Cyan
-$scratchH = Join-Path ([System.IO.Path]::GetTempPath()) ("summary-harness-" + [guid]::NewGuid().ToString("N"))
-$null = New-Item -ItemType Directory -Path $scratchH
+. (Join-Path $PSScriptRoot "HarnessScratch.ps1")
+$scratchH = New-HarnessScratchDir -Prefix "summary-harness"
 try {
     . (Join-Path $PSScriptRoot "..\Modules\Logging.ps1")
     Initialize-LogPaths -TargetPath "C:\SummaryH\Path" -FullLogging $true -ScriptDir $scratchH
@@ -277,7 +277,7 @@ try {
     $null = & { Write-SummaryReport -Lines $reportLinesG -FullLogging $false } 6>&1
     Test-Assert (((Get-Content -LiteralPath $script:logSummaryFile) -join "`n") -match "(?m)^Nothing was converted or zipped.$") "the Summary file gets the bare lines"
 } finally {
-    Remove-Item -LiteralPath $scratchH -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-HarnessScratchDir -Path $scratchH
 }
 Write-Host ""
 

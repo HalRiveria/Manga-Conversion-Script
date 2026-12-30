@@ -69,8 +69,10 @@ function Test-Assert {
     }
 }
 
-$scratchDir = Join-Path ([System.IO.Path]::GetTempPath()) ("controller-harness-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+. (Join-Path $PSScriptRoot "HarnessScratch.ps1")
+$scratchDir = New-HarnessScratchDir -Prefix "controller-harness"
+# Not indented: the matching finally at the end of this file deletes $scratchDir.
+try {
 Write-Host ("Scratch dir: " + $scratchDir) -ForegroundColor DarkGray
 
 Initialize-FileDeletion -PermanentDelete $true
@@ -1532,7 +1534,7 @@ Write-Host ""
 #  state can actually be observed.
 # ==============================================================================
 Write-Host "=== Scenario U2c: the previous log mutex is disposed when the toggle re-sync creates a new one ===" -ForegroundColor Cyan
-$scratchDirU2c = Join-Path ([System.IO.Path]::GetTempPath()) ("controller-u2c-" + [guid]::NewGuid().ToString("N"))
+$scratchDirU2c = Join-Path $scratchDir "u2c"
 New-Item -ItemType Directory -Path $scratchDirU2c -Force | Out-Null
 $fakeSettingsU2c = @{ PermanentDelete = $false; CleanConsoleOutputEnabled = $false; FullLogging = $false; DisableSummaryFile = $false }
 Initialize-LogPaths -TargetPath $scratchDirU2c -FullLogging $false -ScriptDir $scratchDirU2c
@@ -1577,7 +1579,7 @@ Write-Host ""
 #  real Mutex's Dispose state can actually be observed, same as U2c.
 # ==============================================================================
 Write-Host "=== Scenario U2c2: -ReinitLogPathsHandler (Cover Deletion's own re-init path) also disposes the previous mutex ===" -ForegroundColor Cyan
-$scratchDirU2c2 = Join-Path ([System.IO.Path]::GetTempPath()) ("controller-u2c2-" + [guid]::NewGuid().ToString("N"))
+$scratchDirU2c2 = Join-Path $scratchDir "u2c2"
 New-Item -ItemType Directory -Path $scratchDirU2c2 -Force | Out-Null
 $fakeSettingsU2c2 = @{ PermanentDelete = $false; CleanConsoleOutputEnabled = $false; FullLogging = $false; DisableSummaryFile = $false }
 Initialize-LogPaths -TargetPath $scratchDirU2c2 -FullLogging $false -ScriptDir $scratchDirU2c2
@@ -2792,6 +2794,8 @@ if ($script:failCount -eq 0) {
 }
 Write-Host "==============================================="
 
-try { Remove-Item -LiteralPath $scratchDir -Recurse -Force } catch { }
+} finally {
+    Remove-HarnessScratchDir -Path $scratchDir
+}
 
 if ($script:failCount -gt 0) { exit 1 } else { exit 0 }
